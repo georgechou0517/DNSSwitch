@@ -98,11 +98,17 @@ class DotChannel(
             if (rlen < 12 || rlen > 65535) return null
             TraditionalDnsChannel.readFully(inp, rlen)
         } catch (e: Exception) {
+            val m = e.message
+            lastError = if (m.isNullOrBlank()) e.javaClass.simpleName else "${e.javaClass.simpleName}: $m"
             null
         } finally {
             runCatching { socket?.close() }
         }
     }
+
+    @Volatile
+    override var lastError: String? = null
+        private set
 
     private fun setSni(ssl: SSLSocket, host: String) {
         runCatching {

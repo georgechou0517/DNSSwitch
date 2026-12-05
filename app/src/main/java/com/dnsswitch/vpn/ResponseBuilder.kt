@@ -4,8 +4,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 构造写回 TUN 的响应数据包：
- * - UDP DNS 响应（源 = 虚拟 DNS 服务器 10.111.222.2），超过 MTU 时自动 IP 分片；
+ * - UDP DNS 响应（源地址由 [buildUdpResponse] 的 replySrc 指定），超过 MTU 时自动 IP 分片；
  * - TCP 53 的 RST（v1 不支持 TCP DNS，让 App 快速失败回退 UDP）。
+ *
+ * replySrc 语义：本机查询应填虚拟 DNS（10.111.222.2）；热点模式下若下游设备查询的是
+ * 8.8.8.8 之类的真实服务器，应答源地址必须回填它原本查询的地址，否则对端认不出应答。
+ * 调用方统一传"该查询原本的目的 IP"即可同时满足两种情况。
  */
 object ResponseBuilder {
 
@@ -16,23 +20,23 @@ object ResponseBuilder {
     fun buildUdpResponse(
         q: PacketParser.ParsedPacket,
         dns: ByteArray,
-        fakeDns: ByteArray,
+        replySrc: ByteArray,
         mtu: Int
     ): List<ByteArray> {
         val udpLen = 8 + dns.size
         val out = ArrayList<ByteArray>()
         if (20 + udpLen <= mtu) {
             val payload = ByteArray(udpLen)
-            writeUdpHeader(payload, 0, DNS_PORT, q.srcPort, udpLen, fakeDns, q.srcIp, dns)
+            writeUdpHeader(payload, 0, DNS_PORT, q.srcPort, udpLen, replySrc, q.srcIp, dns)
             dns.copyInto(payload, 8)
-            out.add(buildIp(q, fakeDns, PacketParser.PROTO_UDP, payload, 0, 0, nextIpId()))
+            out.add(buildIp(q, replySrc, PacketParser.PROTO_UDP, payload, 0, 0, nextIpId()))
             return out
         }
         // 大于 MTU：IP 分片（每个分片 ≤ MTU，偏移量为 8 字节倍数）
         val maxChunk = (mtu - 20) / 8 * 8
         val ipId = nextIpId()
         val udpHeader = ByteArray(8)
-        writeUdpHeader(udpHeader, 0, DNS_PORT, q.srcPort, udpLen, fakeDns, q.srcIp, dns)
+        writeUdpHeader(udpHeader, 0, DNS_PORT, q.srcPort, udpLen, replySrc, q.srcIp, dns)
         var offset = 0
         var first = true
         while (offset < dns.size) {
@@ -50,7 +54,7 @@ object ResponseBuilder {
             val mf = end < dns.size
             out.add(
                 buildIp(
-                    q, fakeDns, PacketParser.PROTO_UDP, payload,
+                    q, replySrc, PacketParser.PROTO_UDP, payload,
                     if (mf) MF_FLAG else 0, offset / 8, ipId
                 )
             )
@@ -61,7 +65,7 @@ object ResponseBuilder {
     }
 
     /** 对 TCP 53 连接回 RST+ACK（行为与"端口关闭"一致，App 会快速失败并回退 UDP） */
-    fun buildTcpRst(q: PacketParser.ParsedPacket, fakeDns: ByteArray): ByteArray {
+    fun buildTcpRst(q: PacketParser.ParsedPacket, replySrc: ByteArray): ByteArray {
         val tcp = ByteArray(20)
         tcp[0] = (DNS_PORT shr 8).toByte()
         tcp[1] = DNS_PORT.toByte()
@@ -76,10 +80,10 @@ object ResponseBuilder {
         tcp[11] = ack.toByte()
         tcp[12] = 0x50.toByte() // data offset = 5（20 字节头）
         tcp[13] = 0x14.toByte() // ACK + RST
-        val csum = pseudoChecksum(fakeDns, q.srcIp, PacketParser.PROTO_TCP, 20, tcp, 0, 20, ByteArray(0))
+        val csum = pseudoChecksum(replySrc, q.srcIp, PacketParser.PROTO_TCP, 20, tcp, 0, 20, ByteArray(0))
         tcp[16] = (csum shr 8).toByte()
         tcp[17] = csum.toByte()
-        return buildIp(q, fakeDns, PacketParser.PROTO_TCP, tcp, 0, 0, nextIpId())
+        return buildIp(q, replySrc, PacketParser.PROTO_TCP, tcp, 0, 0, nextIpId())
     }
 
     private const val DNS_PORT = 53

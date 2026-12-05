@@ -32,7 +32,10 @@ object ConfigManager {
 
     @Synchronized
     fun update(obj: JSONObject) {
-        val parsed = AppConfig.parse(obj) ?: throw IllegalArgumentException("配置校验失败")
+        // 以前只抛「配置校验失败」，前端 toast 一闪就自动回滚，用户根本不知道是哪个字段的问题
+        // （表现就是"改了没保存"：策略还是旧的、TCP/UDP 也切不过去）
+        val parsed = AppConfig.parse(obj)
+            ?: throw IllegalArgumentException(AppConfig.validationProblem(obj) ?: "配置校验失败")
         prefs?.edit()?.putString(KEY_JSON, parsed.toJson().toString())?.apply()
         cfg = parsed
     }

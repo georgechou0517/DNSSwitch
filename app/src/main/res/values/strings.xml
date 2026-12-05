@@ -4,4 +4,6 @@
     <string name="vpn_notification_title">DNSSwitch 正在运行</string>
     <string name="vpn_notification_text">DNS 查询正通过已配置的通道解析</string>
     <string name="vpn_notification_stop">停止</string>
+    <!-- 防休眠防烧屏模式：黑屏上点按显示的退出提示（中英双语） -->
+    <string name="burnin_hint">按返回键退出【防休眠防烧屏模式】\nPress Back to exit Anti-sleep &amp; Burn-in mode</string>
 </resources>

@@ -123,6 +123,10 @@ object DnsMessage {
     fun firstAnswerIpv4(response: ByteArray): String? =
         rdataOfType(response, TYPE_A).firstOrNull { it.size == 4 }?.let { formatIpv4(it) }
 
+    /** TC 位：响应被截断，客户端应改用 TCP 重试（UDP 才有这个语义） */
+    fun isTruncated(msg: ByteArray): Boolean =
+        msg.size >= 3 && (msg[2].toInt() and 0x02) != 0
+
     /** 提取响应中指定 TYPE 的全部 RDATA（已处理名称压缩指针） */
     fun rdataOfType(response: ByteArray, type: Int): List<ByteArray> {
         val out = ArrayList<ByteArray>()

@@ -16,8 +16,10 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.ContextCompat
+import com.dnsswitch.burnin.BurnInActivity
 import com.dnsswitch.config.ConfigManager
 import com.dnsswitch.config.PresetManager
+import com.dnsswitch.config.WhitelistManager
 import com.dnsswitch.dns.DnsStats
 import com.dnsswitch.update.UpdateManager
 import com.dnsswitch.vpn.DnsVpnService
@@ -54,6 +56,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ConfigManager.init(applicationContext)
         PresetManager.init(applicationContext)
+        WhitelistManager.init(applicationContext)
         UpdateManager.init(applicationContext)
 
         webView = WebView(this)
@@ -146,6 +149,27 @@ class MainActivity : Activity() {
                 android.util.Log.e("DNSSwitch", "startForegroundService 失败", it)
                 DnsStats.onVpnError("无法启动前台服务：" + (it.message ?: it.javaClass.simpleName))
             }
+        launchBurnInIfEnabled()
+    }
+
+    /**
+     * 防休眠防烧屏：开关开启时，启动服务后自动进入全屏黑屏。
+     * 只有从 Activity（用户点了启动）才会拉起，系统自动恢复服务时不该弹全屏界面。
+     */
+    private fun launchBurnInIfEnabled() {
+        if (!ConfigManager.config.burnIn.enabled) return
+        runCatching {
+            startActivity(
+                Intent(this, BurnInActivity::class.java)
+                    .putExtra(BurnInActivity.EXTRA_EXPECT_VPN, true)
+            )
+        }.onFailure { android.util.Log.e("DNSSwitch", "进入防烧屏界面失败", it) }
+    }
+
+    /** 「立即进入黑屏 / 时钟」：与自动进入是同一个界面，但不盯 VPN 状态，服务没开也能预览 */
+    fun openBurnIn() {
+        runCatching { startActivity(Intent(this, BurnInActivity::class.java)) }
+            .onFailure { android.util.Log.e("DNSSwitch", "进入防烧屏界面失败", it) }
     }
 
     @Deprecated("使用 Activity Result API 需要额外依赖，minSdk 24 下传统方式完全可用")

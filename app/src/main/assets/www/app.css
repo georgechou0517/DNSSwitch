@@ -11,6 +11,8 @@
   --on-primary-container: #1e40af;
   --danger: #ef4444;
   --success: #10b981;
+  --warning: #fbbf24;
+  --warning: #b45309;
   --chip-bg: #eef2f7;
   --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .06);
   --radius: 12px;
@@ -91,6 +93,9 @@ html.dark .card { border-color: var(--border); }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .row .label { font-size: 14px; }
 .row .label .sub { display: block; font-size: 11px; color: var(--text-2); margin-top: 1px; }
+
+/* 风险/注意提示：比正文轻、比说明重 */
+.warn { font-size: 11.5px; color: var(--warning); line-height: 1.7; margin: 10px 0 2px; }
 
 /* ---------- 开关 ---------- */
 .switch { position: relative; width: 52px; height: 32px; flex: none; }
@@ -197,6 +202,29 @@ html.dark .card { border-color: var(--border); }
 /* ---------- 日志 ---------- */
 .log-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .log-toolbar .count { font-size: 12px; color: var(--text-2); }
+/* 日志搜索框：按关键词过滤，便于在长列表里定位并勾选 */
+.log-search { position: relative; display: flex; align-items: center; margin-bottom: 8px; }
+.log-search .search-icon {
+  position: absolute; left: 11px; width: 16px; height: 16px;
+  color: var(--text-2); pointer-events: none;
+}
+.log-search input {
+  width: 100%; height: 38px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--text); font-size: 13px; font-family: inherit;
+  outline: none; padding: 0 34px 0 34px;
+}
+.log-search input::placeholder { color: var(--text-2); opacity: .85; }
+.log-search input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); }
+.log-search-clear {
+  position: absolute; right: 6px; width: 26px; height: 26px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 0; border-radius: 50%; background: transparent;
+  color: var(--text-2); font-size: 17px; line-height: 1; cursor: pointer;
+}
+.log-search-clear:active { background: var(--chip-bg); }
+/* 日志页的白名单提示 + 每行右侧的勾选框 */
+.log-hint { font-size: 11px; color: var(--text-2); margin: -4px 0 8px; }
+.log-check { width: 18px; height: 18px; flex: none; margin-left: 2px; accent-color: var(--primary); }
 .text-btn { border: 0; background: transparent; color: var(--primary); font-size: 13px; cursor: pointer; padding: 6px 8px; }
 .log-row { display: flex; align-items: center; gap: 8px; padding: 9px 2px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .log-row:last-child { border-bottom: 0; }
@@ -354,6 +382,14 @@ html.dark .preview-banner { color: #fbbf24; }
 textarea#preset-text:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); }
 .file-hidden { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
+/* 卡片内的次级操作按钮（如「立即进入黑屏」）：整宽、低强调、与卡片边界对齐 */
+.btn-secondary {
+  width: 100%; height: 42px; margin-top: 12px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--chip-bg); color: var(--text);
+  font-size: 14px; cursor: pointer;
+}
+
 /* ---------- 统一按压动效（方案 B · 弹） ----------
    按下快、抬起慢并轻微过冲：按下 110ms 收进去，抬起 420ms 弹回原位。
    只动 transform（GPU 合成），不动尺寸 / 阴影 / 圆角，静态外观与之前完全一致。 */
@@ -365,12 +401,12 @@ textarea#preset-text:focus { border-color: var(--primary); box-shadow: 0 0 0 3px
 }
 .power-btn, .chip, .seg button, .text-btn, .test-btn,
 .bottom-nav button, .modal .btns button, .import-actions button,
-.pr-use, .pr-del {
+.btn-secondary, .pr-use, .pr-del {
   transition: transform var(--dur-release) var(--ease-release);
 }
 .power-btn:active, .chip:active, .seg button:active, .text-btn:active,
 .test-btn:active, .bottom-nav button:active, .modal .btns button:active,
-.import-actions button:active, .pr-use:active, .pr-del:active {
+.import-actions button:active, .btn-secondary:active, .pr-use:active, .pr-del:active {
   transform: scale(.94);
   transition-duration: var(--dur-press);
   transition-timing-function: var(--ease-press);
@@ -386,7 +422,7 @@ textarea#preset-text:focus { border-color: var(--primary); box-shadow: 0 0 0 3px
 @media (prefers-reduced-motion: reduce) {
   .power-btn, .chip, .seg button, .text-btn, .test-btn,
   .bottom-nav button, .modal .btns button, .import-actions button,
-  .pr-use, .pr-del, .radio-card, .radio-card .radio::after, .switch .thumb {
+  .btn-secondary, .pr-use, .pr-del, .radio-card, .radio-card .radio::after, .switch .thumb {
     transition-duration: 1ms;
   }
 }

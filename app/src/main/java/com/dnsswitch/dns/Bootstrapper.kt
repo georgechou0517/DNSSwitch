@@ -68,8 +68,12 @@ class Bootstrapper(
     private fun bootstrapServers(): List<String> {
         val cfg = ConfigManager.config.traditional
         val out = LinkedHashSet<String>()
-        if (cfg.hasV4 && Validators.isIpv4(cfg.server)) out += cfg.server
-        if (cfg.hasV6 && Validators.isIpv6(cfg.serverV6)) out += cfg.serverV6
+        // 只在传统 DNS 启用时才拿它做引导：关掉后那个地址可能是随手填的/失效的，
+        // 每次都要白等一个超时（1.5s），首次查询很容易因此失败
+        if (cfg.enabled) {
+            if (cfg.hasV4 && Validators.isIpv4(cfg.server)) out += cfg.server
+            if (cfg.hasV6 && Validators.isIpv6(cfg.serverV6)) out += cfg.serverV6
+        }
         out += FALLBACK_V4
         out += FALLBACK_V4_SECOND
         return out.toList()
@@ -81,10 +85,17 @@ class Bootstrapper(
     private fun queryUdp(server: String, port: Int, query: ByteArray): ByteArray? {
         var socket: DatagramSocket? = null
         return try {
-            socket = DatagramSocket()
+            val addr = InetAddress.getByName(server)
+            // DatagramSocket() 绑定 IPv4 通配地址，发往 IPv6 会直接抛异常（详见传统 DNS 通道的同名处理）
+            socket = if (addr is java.net.Inet6Address) {
+                runCatching { DatagramSocket(0, InetAddress.getByName("::")) }
+                    .getOrElse { DatagramSocket() }
+            } else {
+                DatagramSocket()
+            }
             datagramProtector.protect(socket)
             socket.soTimeout = TIMEOUT_MS
-            socket.send(DatagramPacket(query, query.size, InetAddress.getByName(server), port))
+            socket.send(DatagramPacket(query, query.size, addr, port))
             val buf = ByteArray(2048)
             val resp = DatagramPacket(buf, buf.size)
             socket.receive(resp)

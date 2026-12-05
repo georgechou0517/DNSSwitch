@@ -21,6 +21,10 @@ class DohChannel(
     override val type = ChannelType.DOH
     override val defaultTimeoutMs = 2500L
 
+    @Volatile
+    override var lastError: String? = null
+        private set
+
     override fun query(query: ByteArray, timeoutMs: Long): ByteArray? {
         val url = cfg.url.trim()
         if (url.isEmpty()) return null
@@ -36,10 +40,14 @@ class DohChannel(
             .header("Accept", DNS_MESSAGE)
             .build()
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return null
+            if (!resp.isSuccessful) {
+                lastError = "HTTP ${resp.code}"
+                return null
+            }
             resp.body?.bytes()?.takeIf { it.size >= 12 }
         }
     } catch (e: Exception) {
+        lastError = describe(e)
         null
     }
 
@@ -58,7 +66,13 @@ class DohChannel(
             resp.body?.bytes()?.takeIf { it.size >= 12 }
         }
     } catch (e: Exception) {
+        lastError = describe(e)
         null
+    }
+
+    private fun describe(e: Exception): String {
+        val m = e.message
+        return if (m.isNullOrBlank()) e.javaClass.simpleName else "${e.javaClass.simpleName}: $m"
     }
 
     companion object {

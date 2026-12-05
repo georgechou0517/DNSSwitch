@@ -50,16 +50,19 @@
   - 全部走传统 DNS / 全部走 DoH / 全部走 DoT
   - **智能分流（默认）**：按顺序 DoH → DoT → 传统 DNS 尝试，哪条通走哪条
   - **并行竞速**：每条查询同时发往所有通道，取最快的回答
-- **🔒 只接管 DNS，不碰你的其他流量**：它只拦截 DNS 查询，网页、视频、游戏的流量照常走原路，不会变成全局代理。
+- **🔀 按域名分流**：只有「确定是浏览器网页」的域名（`www.` 开头，或 `bilibili.com` 这类裸注册域名）走加密通道；App 的接口 / 推送 / 统计域名直通底层系统 DNS，保证 App 行为与没装本应用时一致。判定不符合预期时，可在「日志」页直接勾选该域名加入**白名单**（名单内的域名一定走加密通道，并自动覆盖其子域名），也能在配置页手动填写。日志列表支持**关键词搜索**（空格分隔多个词，域名与通道名都能搜），上百条记录里定位某个域名只需敲几个字。
+- **🔒 只接管 DNS，不碰你的其他流量**（默认）：只拦截 DNS 查询，网页、视频、游戏的流量照常走原路，不会变成全局代理。
+- **📶 接管模式（可选、默认关）**：本机开热点 / USB 网卡 / 以太网共享时，让**下游设备**的 DNS 也进本应用。开启后申请默认路由，本机与下游设备的全部流量都会进隧道——**被抓进来的包必须由本应用转发出去**，所以这个模式下没有流量能"完全绕开"本应用；域名判定决定的是：网页域名走加密 DNS + 本应用链路，App 域名与未识别地址走系统 DNS + 原样直连（不改写解析结果）。不需要 root / Shizuku。只想让本机走加密 DNS 就保持关闭。
 - **🏠 完全本地、零追踪**：所有配置存在你手机上，无账号、无服务器、无广告、无统计 SDK。
 - **🔄 内置检查更新**：「关于」页一点即可检查新版本。按 IP 判断地区——中国大陆自动走 **Gitee** 下载，其它地区走 **GitHub**，也可手动指定下载源；Android 10+ 用系统下载器后台下载，完成后自动弹出安装界面。
 - **🌙 跟随系统深色模式**：手机开启深色主题时，应用界面自动同步切换为深色，无需手动设置。
+- **🌘 防休眠防烧屏模式（可选）**：启动服务后自动进入**横屏全屏黑屏**并保持屏幕常亮，长时间挂机既不断流、也不会把静态画面烙在屏上。可二选一：**OLED 模式**（真纯黑 + 亮度压到最低，OLED 像素真正熄灭）或**时钟模式**（白色像素电子钟，可选 `时:分:秒`/`时:分`、24/12 小时制）。黑屏下单击屏幕会显示中英双语退出提示，按返回键退出；配置页也有「立即进入黑屏 / 时钟」按钮，不必等下次启动服务。
 
 ---
 
 ## 三、快速上手（3 分钟）
 
-1. 下载 [`DNSSwitch-26.10.2-release.apk`](dist/) 安装；首次打开时系统会弹出 **VPN 权限** 请求（仅用于接管 DNS，不会转发你的其他流量）。
+1. 下载 [`DNSSwitch-26.12.1-release.apk`](dist/) 安装；首次打开时系统会弹出 **VPN 权限** 请求（仅用于接管 DNS，不会转发你的其他流量）。
 2. 在「**配置**」页打开你想用的通道（传统 DNS / DoH / DoT），填服务器地址与端口，或直接点「＋ 存为预设」套用现成服务器。
 3. 点「**启动 DNS 服务**」，顶栏出现「运行中」即生效。
 4. 切到「**日志**」页可查看最近 100 条查询记录；「**关于**」页可看版本与隐私政策。
@@ -136,16 +139,19 @@ Every time you open a website or use an app, your phone must translate the "doma
   - All traditional / All DoH / All DoT
   - **Smart failover (default)**: tries DoH → DoT → Traditional in order, using whichever answers.
   - **Parallel race**: sends every query to all enabled channels at once and takes the fastest answer.
-- **🔒 DNS-only, no traffic hijack**: only DNS queries are intercepted; web, video and game traffic flows as usual — no global proxy.
+- **🔀 Per-domain routing**: only domains that are clearly browser pages (`www.` prefix, or a bare registrable domain like `bilibili.com`) go through the encrypted channels; app API / push / telemetry domains are passed straight to the underlying system DNS, so apps behave exactly as before. When the guess is wrong, tick the domain in the **Logs** tab to add it to the **whitelist** (whitelisted domains always use the encrypted channels, subdomains included); you can also type entries on the Config tab. The log list has **keyword search** (space-separated terms, matching both domain and channel), so finding one domain among a hundred entries takes a few keystrokes.
+- **🔒 DNS-only, no traffic hijack** (default): only DNS queries are intercepted; web, video and game traffic flows as usual — no global proxy.
+- **📶 Takeover mode (opt-in, off by default)**: when the phone shares its connection (hotspot / USB Ethernet / Ethernet tethering), **downstream devices**' DNS also goes through the app. It requests a default route, so all traffic from both the phone and downstream devices enters the tunnel — **anything captured must be sent back out by the app**, so no traffic can fully bypass it in this mode. Domain classification decides only this: web domains go through encrypted DNS + the app's path, while app domains and unknown addresses use system DNS and are forwarded as-is (their resolution is not rewritten). No root, no Shizuku. Keep it off if you only want the phone itself on encrypted DNS.
 - **🏠 100% local, zero tracking**: configs live on your device; no accounts, no servers, no ads, no analytics SDK.
 - **🔄 Built-in update checker**: one tap on the About tab. The region is detected by IP — mainland China downloads from **Gitee**, everywhere else from **GitHub** — or you can pin the source manually. On Android 10+ the system downloader fetches it in the background and the install screen opens automatically.
 - **🌙 Follows system dark mode**: switch your phone to the dark theme and the app follows suit — nothing to configure.
+- **🌘 Anti-sleep / anti-burn-in mode (opt-in)**: starting the service also opens a **landscape full-screen black screen** and keeps the display awake — long sessions stay connected without baking a static image into the panel. Two exclusive styles: **OLED mode** (true black, brightness at minimum, pixels genuinely off) or **clock mode** (white pixel-art digital clock, `hh:mm:ss` or `hh:mm`, 24 h or 12 h). Tap the black screen to see the bilingual exit hint; press Back to leave. There is also an **Enter now** button on the Config tab, so you don't have to restart the service.
 
 ---
 
 ## 3. Quick start (3 minutes)
 
-1. Install [`DNSSwitch-26.10.2-release.apk`](dist/); on first launch the system asks for **VPN permission** (used only to take over DNS — no other traffic is forwarded).
+1. Install [`DNSSwitch-26.12.1-release.apk`](dist/); on first launch the system asks for **VPN permission** (used only to take over DNS — no other traffic is forwarded).
 2. On the **Config** tab, enable the channels you want (Traditional DNS / DoH / DoT), fill in server & port, or tap "＋ Save as preset" to apply a ready-made server.
 3. Tap **Start DNS Service** — "Running" in the app bar means it's active.
 4. The **Logs** tab shows the last 100 queries; **About** shows version and the privacy policy.
@@ -244,7 +250,7 @@ https://doh.pub/dns-query 腾讯 DoH
 - **数据源**：GitHub `api.github.com/repos/georgechou0517/DNSSwitch/releases/latest` 与 Gitee `gitee.com/api/v5/repos/georgechou17/DNSSwitch/releases/latest`
 - **下载源**：默认 `auto`——按 IP 归属判断，中国大陆走 **Gitee**、其它地区走 **GitHub**；「关于」页可手动固定为 Gitee / GitHub（持久化保存）
 - **地区判断**：优先查 IP 归属接口（3 秒超时），失败后回退到「系统语言 + 时区」猜测，结果缓存 7 天，不会每次检查都多一个请求
-- **版本比较**：`26.10.2`（年.月.本月更新次数）按数值逐段比较——不会把 `26.10.10` 误判为小于 `26.10.2`；tag 的 `v` 前缀、debug 包的 `-debug` 后缀都会忽略
+- **版本比较**：`26.12.1`（年.月.本月更新次数）按数值逐段比较——不会把 `26.10.10` 误判为小于 `26.10.2`；tag 的 `v` 前缀、debug 包的 `-debug` 后缀都会忽略
 - **APK 挑选**：Release 资产里优先选名字不含 `debug` 的 APK
 - **下载与安装**：Android 10+ 交给系统 DownloadManager 下载到应用私有目录（**无需存储权限**），完成后自动调起系统安装界面；Android 9 及以下回退为用浏览器打开下载链接
 - **尚未发布 Release 时**：接口返回 404，界面提示「未能获取最新版本信息」，属预期行为
@@ -262,6 +268,7 @@ app/src/main/
 │   ├── dns/                     DNS 报文工具 / 三通道 / bootstrap / 分流 / 统计
 │   ├── update/                  检查更新：版本比较 / 双源查询 / 下载安装
 │   └── vpn/                     VpnService / 报文解析与响应构造
+│       └── forward/             接管模式：用户态 UDP/TCP 直连转发（PacketCodec / UdpRelay / TcpRelay）
 ├── assets/www/                  index.html / app.css / app.js / privacy.html
 └── res/                         图标 / 主题 / 字符串
 ```
@@ -271,14 +278,19 @@ app/src/main/
 - [x] P0：VpnService 接管、传统 DNS 自定义、DoH、DoT、三者同开、列表式 UI、配置持久化
 - [x] P1：状态展示、日志（最近 100 条）、通道连通性测试、按钮动效、检查更新、深色模式
 - [ ] P2：域名分流、开机自启、DNS 缓存、多配置切换
-- [ ] 网络共享下游设备 DNS 接管（USB 网卡 / 路由器 / 热点）：多数设备**无需 root**——手机开共享后，系统的「共享 DNS 代理」会把下游设备的 DNS 查询经系统解析器转发，而本应用 VPN 激活时已把系统 DNS 指向内置虚拟 DNS，下游 DNS 自动被接管；个别 ROM 若让共享流量绕过 VPN，可关开发者选项里的「网络共享硬件加速」或 root + iptables 透明重定向兜底。真机验证中
+- [x] 按域名分流：网页域名走加密通道，App 域名直通系统 DNS
+- [x] 接管模式（热点 / 共享，可选、默认关）：默认路由 + 用户态直连转发，按「域名 → IP」映射判定网页 / App 流量，免 root、免 Shizuku
+- [ ] P3：接管模式的 IPv6（`::/0` + IPv6 转发）、按域名做真实的分流出口
+- [ ] P3：上游按延迟自动择优、按设备分流
+- [x] 防休眠防烧屏模式：启动服务后进入横屏全屏黑屏并保持常亮；OLED 模式（真纯黑）与时钟模式（像素电子钟）二选一
 
 ## 常见问题
 
 - **点「启动」提示启动失败**：具体原因会显示在运行控制卡片下方并记入「日志」页。常见原因：设备上已有其他 VPN 在运行、VPN 授权被撤销、厂商安全中心拦截 VPN 权限。关闭其他 VPN 后重试。
 - **启动成功但解析没变化**：确认至少启用一条通道且服务器/端口正确；用运行状态卡片里的「测试」按钮验证单通道连通性。部分 ROM 需把本应用加入电池优化白名单。
+- **日志里为什么有「系统 DNS」的条目？**：这类域名被判定为「非网页」（如 `api.douyin.com`、`hm.baidu.com`），按设计直通底层网络的 DNS，不走加密通道——目的是不改变 App 原本的解析结果。判定规则保守：`www.` 开头，或「裸注册域名 + 常见门户后缀」；带其它子域名的一律按 App 域名处理。所以像 `m.bilibili.com` 这类移动站也会被漏判（走系统 DNS，只是没加密，功能不受影响）——在「日志」页勾选它即可强制走加密通道。
 - **服务运行一段时间后被系统杀掉**：加入电池优化白名单，并在最近任务里锁定后台。
-- **可以让共享给下游设备（USB 网卡 / 路由器 / 热点）的流量也走我设的 DNS 吗？**：可以，而且多数设备**无需 root**。手机开启网络共享后，系统自带的「共享 DNS 代理」会把下游设备发来的 DNS 查询经系统解析器转发；而本应用 VPN 激活时已把系统 DNS 指向内置虚拟 DNS（如 `10.111.222.2`），因此下游设备的 DNS 同样被接管，且只拦 DNS、不影响局域网内 IP 互访。**不需要**像某些方案那样去 root 或装 Shizuku。个别 ROM 会让共享流量绕过 VPN，可在开发者选项关闭「网络共享硬件加速」再试；若系统「私人 DNS（DoT）」开着会直连上游、绕过虚拟 DNS，请先关闭。极少数仍不生效的机型，root + iptables 透明重定向（把 `:53` 流量 REDIRECT 到本地转发器）作为兜底——届时将复用现有三通道解析逻辑。
+- **可以让共享给下游设备（USB 网卡 / 路由器 / 热点）的流量也走我设的 DNS 吗？**：本应用**只处理 DNS，不代理任何流量**——这是设计边界：路由只能按 IP 前缀匹配、没法只抓 53 端口，想让下游 DNS 强制进本应用就必须接管全部流量并逐包转发，那等于把手机变成透明代理，代价是耗电、延迟，且个别 App（尤其是用自己的 HTTPDNS / 内网地址的）可能无法联网。所以本应用不这么做。下游设备若走系统自带的「共享 DNS 转发器」并经系统解析器查询，其 DNS 会自然落到本应用的三通道上（日志页能看到下游来源的查询）；若该 ROM 的转发器直连了物理网络，则下游使用系统 DNS——属于系统行为，本应用不介入。
 
 ## 从源码构建
 

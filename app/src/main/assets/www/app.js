@@ -12,12 +12,12 @@
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
   var toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms) {
     var el = $('toast');
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, ms || 2200);
   }
 
   function fmtTime(ms) {
@@ -45,7 +45,9 @@
       traditional: { enabled: true, server: '223.5.5.5', serverV6: '', port: 53, tcp: false },
       doh: { enabled: true, url: 'https://dns.alidns.com/dns-query' },
       dot: { enabled: false, server: 'dns.alidns.com', serverV6: '', port: 853 },
-      strategy: 'smart_failover'
+      strategy: 'smart_failover',
+      burnIn: { enabled: false, mode: 'none', seconds: true, h24: true },
+      hotspot: false
     },
     status: {
       running: false, strategy: 'smart_failover', strategyLabel: '智能分流（故障转移）',
@@ -57,8 +59,16 @@
       ],
       activeServers: ['223.5.5.5:53 (UDP)', 'https://dns.alidns.com/dns-query']
     },
-    logs: [],
-    presets: []
+    logs: [
+      { t: Date.now() - 42000, d: 'www.bilibili.com', c: 'DoH', ms: 46, ok: true },
+      { t: Date.now() - 38000, d: 'api.bilibili.com', c: '系统 DNS', ms: 12, ok: true },
+      { t: Date.now() - 33000, d: 'www.zhihu.com', c: 'DoT', ms: 58, ok: true },
+      { t: Date.now() - 27000, d: 'api.zhihu.com', c: '系统 DNS', ms: 9, ok: true },
+      { t: Date.now() - 21000, d: 'www.baidu.com', c: 'DoH', ms: 31, ok: true },
+      { t: Date.now() - 12000, d: 'upos-sz-mirror.bilivideo.com', c: '全部通道失败', ms: 3000, ok: false }
+    ],
+    presets: [],
+    whitelist: []
   };
 
   function call(name) {
@@ -138,8 +148,37 @@
         serverV6: $('dot-server-v6').value.trim(),
         port: parseInt($('dot-port').value, 10) || 853
       },
-      strategy: currentStrategy()
+      strategy: currentStrategy(),
+      burnIn: {
+        enabled: $('burnin-enabled').checked,
+        mode: currentBurnInMode(),
+        seconds: segValue('burnin-sec', 'sec', '1') === '1',
+        h24: segValue('burnin-h24', 'h24', '1') === '1'
+      },
+      hotspot: $('hotspot-enabled').checked
     };
+  }
+
+  /** OLED 与时钟互斥：用单选语义表达，界面层就不可能出现两个都开 */
+  function currentBurnInMode() {
+    if ($('burnin-clock').checked) return 'clock';
+    if ($('burnin-oled').checked) return 'oled';
+    return 'none';
+  }
+
+  function segValue(id, attr, fallback) {
+    var box = $(id);
+    if (!box) return fallback;
+    var b = box.querySelector('button.active');
+    return b ? b.getAttribute('data-' + attr) : fallback;
+  }
+
+  function setSeg(id, attr, val) {
+    var box = $(id);
+    if (!box) return;
+    $$('button', box).forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-' + attr) === val);
+    });
   }
 
   function currentProto() {
@@ -165,9 +204,17 @@
     $('dot-server').value = c.dot.server || '';
     $('dot-server-v6').value = c.dot.serverV6 || '';
     $('dot-port').value = c.dot.port || 853;
+    var bi = c.burnIn || {};
+    $('burnin-enabled').checked = !!bi.enabled;
+    $('burnin-oled').checked = bi.mode === 'oled';
+    $('burnin-clock').checked = bi.mode === 'clock';
+    setSeg('burnin-sec', 'sec', bi.seconds === false ? '0' : '1');
+    setSeg('burnin-h24', 'h24', bi.h24 === false ? '0' : '1');
+    $('hotspot-enabled').checked = !!c.hotspot;
     setStrategy(c.strategy || 'smart_failover');
     syncBodies();
-    syncStrategyAvailability();
+    /* 只做置灰，不擅自改选中项：改了又不保存，界面就会和原生不一致 */
+    syncStrategyAvailability(false);
   }
 
   function setProto(p) {
@@ -187,10 +234,19 @@
     $('trad-body').classList.toggle('hidden', !$('trad-enabled').checked);
     $('doh-body').classList.toggle('hidden', !$('doh-enabled').checked);
     $('dot-body').classList.toggle('hidden', !$('dot-enabled').checked);
+    $('hotspot-body').classList.toggle('hidden', !$('hotspot-enabled').checked);
+    syncBurnIn();
+  }
+
+  /** 防烧屏：子选项只在总开关打开时出现；时钟的两个细分项只在该模式选中时出现 */
+  function syncBurnIn() {
+    var on = $('burnin-enabled').checked;
+    $('burnin-body').classList.toggle('hidden', !on);
+    $('burnin-clock-opts').classList.toggle('hidden', !(on && $('burnin-clock').checked));
   }
 
   /** 通道未启用时，对应「单通道策略」置灰不可选 */
-  function syncStrategyAvailability() {
+  function syncStrategyAvailability(allowReset) {
     var tradOn = $('trad-enabled').checked;
     var dohOn = $('doh-enabled').checked;
     var dotOn = $('dot-enabled').checked;
@@ -201,7 +257,7 @@
       card.classList.toggle('disabled', !map[id]);
     });
     var cur = currentStrategy();
-    if (map[cur] === false) setStrategy('smart_failover');
+    if (allowReset !== false && map[cur] === false) setStrategy('smart_failover');
   }
 
   /** 同步开关/策略联动 + 输入防抖自动保存（400ms） */
@@ -217,8 +273,11 @@
     if (preview) { toast('预览模式：配置不会保存'); return; }
     var r = call('saveConfig', json);
     if (r !== 'ok') {
-      toast(r ? String(r).replace(/^error:/, '保存失败：') : '保存失败');
-      refreshConfigFromNative();
+      /* 不回滚表单：以前这里会自动 refreshConfigFromNative()，
+         用户看到的效果是"点了没反应"（其实是某个字段不合法，改动静默作废）。
+         现在把原因说清楚，用户改对后下一次保存就会成功。 */
+      var why = r ? String(r).replace(/^error:/, '') : '未知原因';
+      toast('未保存：' + why, 5000);
     }
   }
 
@@ -241,19 +300,78 @@
       $(id).addEventListener('input', scheduleSave);
       $(id).addEventListener('change', scheduleSave);
     });
+    /* 防休眠防烧屏：总开关 + OLED / 时钟二选一 */
+    $('burnin-enabled').addEventListener('change', function () {
+      syncBurnIn();
+      clearTimeout(saveTimer);
+      commitConfig();
+      if (this.checked) toast('已开启：下次启动 DNS 服务时进入黑屏');
+    });
+    $('burnin-oled').addEventListener('change', function () {
+      if (this.checked) $('burnin-clock').checked = false;
+      syncBurnIn();
+      clearTimeout(saveTimer);
+      commitConfig();
+    });
+    $('burnin-clock').addEventListener('change', function () {
+      if (this.checked) $('burnin-oled').checked = false;
+      syncBurnIn();
+      clearTimeout(saveTimer);
+      commitConfig();
+    });
+    $$('#burnin-sec button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        setSeg('burnin-sec', 'sec', b.getAttribute('data-sec'));
+        clearTimeout(saveTimer);
+        commitConfig();
+      });
+    });
+    $$('#burnin-h24 button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        setSeg('burnin-h24', 'h24', b.getAttribute('data-h24'));
+        clearTimeout(saveTimer);
+        commitConfig();
+      });
+    });
+    $('btn-burnin-now').addEventListener('click', function () {
+      if (preview) { toast('预览模式不可用'); return; }
+      call('openBurnIn');
+    });
     $$('#trad-proto button').forEach(function (b) {
       b.addEventListener('click', function () {
         setProto(b.getAttribute('data-proto'));
         commitConfig();
       });
     });
+    /* 选「只走 X」本身就隐含「要开 X」：以前这里只弹一句"请先启用"就返回，
+       点了等于没点，用户会以为策略已生效（于是出现"选了 DoT 却还在走 DoH"） */
+    var STRATEGY_CHANNEL = {
+      all_traditional: { box: 'trad-enabled', type: 'traditional', field: 'trad-server' },
+      all_doh: { box: 'doh-enabled', type: 'doh', field: 'doh-url' },
+      all_dot: { box: 'dot-enabled', type: 'dot', field: 'dot-server' }
+    };
     $$('#strategy-list .radio-card').forEach(function (card) {
       card.addEventListener('click', function () {
-        if (card.classList.contains('disabled')) {
-          toast('请先启用对应通道');
-          return;
+        var id = card.getAttribute('data-strategy');
+        var m = STRATEGY_CHANNEL[id];
+        if (m) {
+          /* 地址都没填就别切过去：切过去只会让所有网页解析失败，
+             而且会把"某个通道没配好"伪装成"整个 App 坏了" */
+          var filled = $(m.field).value.trim() ||
+            (id === 'all_traditional' ? $('trad-server-v6').value.trim() : '');
+          if (!filled) {
+            var t = card.querySelector('.t');
+            toast('请先填好该通道的地址，再选「' + (t ? t.textContent.trim() : '该策略') + '」', 4500);
+            return;
+          }
+          if (!$(m.box).checked) {
+            $(m.box).checked = true;
+            syncBodies();
+            toast('已自动启用该通道');
+          }
         }
-        setStrategy(card.getAttribute('data-strategy'));
+        syncStrategyAvailability();
+        setStrategy(id);
         commitConfig();
       });
     });
@@ -560,8 +678,28 @@
 
   /* ---------------- 状态渲染 ---------------- */
   var lastErrorShown = '';
+  var lastStatus = null;
+
+  /** 接管模式的转发统计：网页 / App 各多少包，下游设备几台 */
+  function renderHotspotStats(s) {
+    var box = $('hotspot-stats');
+    if (!box) return;
+    if (!s.hotspot) { box.textContent = ''; return; }
+    var st = (s.hotspotStats && s.hotspotStats.stats) || null;
+    if (!st) {
+      box.textContent = '接管模式已开启（服务重启后生效）';
+      return;
+    }
+    var line = '网页 ' + (st.webPackets || 0) + ' 包 · App ' + (st.appPackets || 0)
+      + ' 包 · 活动 ' + ((st.udpFlows || 0) + (st.tcpConns || 0)) + ' 条';
+    line += st.downstreamHosts
+      ? (' · 下游 ' + st.downstreamHosts + ' 台')
+      : ' · 暂未见到下游设备';
+    box.textContent = line;
+  }
 
   function renderStatus(s) {
+    lastStatus = s;
     var running = !!s.running;
     var err = (!running && s.lastError) ? String(s.lastError) : '';
 
@@ -576,9 +714,11 @@
 
     if (running) {
       $('run-status').innerHTML = '服务运行中 · <b>' + escapeHtml(s.strategyLabel || '') + '</b>';
-      $('run-meta').textContent = (s.activeServers && s.activeServers.length)
+      var meta = (s.activeServers && s.activeServers.length)
         ? ('生效通道：' + s.activeServers.join('  |  '))
         : '';
+      $('run-meta').textContent = meta;
+      renderHotspotStats(s);
     } else if (err) {
       $('run-status').innerHTML = '<b style="color:var(--danger)">启动失败</b>';
       $('run-meta').textContent = err + '（可查看「日志」页）';
@@ -586,6 +726,7 @@
     } else {
       $('run-status').textContent = '服务已停止';
       $('run-meta').textContent = '';
+      $('hotspot-stats').textContent = '';
     }
     lastErrorShown = err;
 
@@ -626,25 +767,71 @@
   };
 
   /* ---------------- 日志 ---------------- */
-  function refreshLogs() {
-    var arr = preview ? MOCK.logs : callJson('getLogs');
-    if (!arr) return;
-    $('log-count').textContent = '最近 ' + arr.length + ' 条查询';
-    $('log-empty').classList.toggle('hidden', arr.length > 0);
+  var lastLogHtml = '';
+  var lastLogs = [];
+
+  /** 关键词命中：空格分隔多个词需全部出现（AND），忽略大小写；域名与通道名都可搜 */
+  function logHit(e, tokens) {
+    var hay = ((e.d || '') + ' ' + (e.c || '')).toLowerCase();
+    for (var i = 0; i < tokens.length; i++) {
+      if (hay.indexOf(tokens[i]) < 0) return false;
+    }
+    return true;
+  }
+
+  /** 只重绘列表（用缓存数据）：搜索输入、白名单勾选都走这里，不重复调用原生桥 */
+  function renderLogs(force) {
+    var arr = lastLogs;
+    var raw = ($('log-search').value || '').trim();
+    var tokens = raw ? raw.toLowerCase().split(/\s+/) : [];
+    var shown = [];
+    for (var n = 0; n < arr.length; n++) {
+      if (!tokens.length || logHit(arr[n], tokens)) shown.push(arr[n]);
+    }
+
+    $('btn-log-search-clear').classList.toggle('hidden', !raw);
+    $('log-count').textContent = tokens.length
+      ? ('匹配 ' + shown.length + ' / ' + arr.length + ' 条')
+      : ('最近 ' + arr.length + ' 条查询');
+
+    /* 空状态区分「一条都没有」与「被关键词过滤掉了」，否则用户会以为搜错了地方 */
+    var empty = $('log-empty');
+    empty.classList.toggle('hidden', shown.length > 0);
+    if (!shown.length) {
+      empty.innerHTML = arr.length
+        ? ('没有匹配「' + escapeHtml(raw) + '」的记录')
+        : '暂无查询记录<br>启动服务后，DNS 查询记录会显示在这里';
+    }
+
     var html = '';
     /* 最新在前；「系统」条目为诊断信息，整行完整显示不截断 */
-    for (var i = arr.length - 1; i >= 0; i--) {
-      var e = arr[i];
+    for (var i = shown.length - 1; i >= 0; i--) {
+      var e = shown[i];
       var isSys = e.c === '系统';
+      /* 每条查询右侧给一个勾选框：勾上 = 该域名加入白名单（走加密通道） */
+      var check = isSys ? '' :
+        '<input type="checkbox" class="log-check" data-d="' + escapeHtml(e.d) + '"' +
+        (inWhitelist(e.d) ? ' checked' : '') + '>';
       html += '<div class="log-row' + (isSys ? ' sys' : '') + '">' +
         '<span class="time">' + fmtTime(e.t) + '</span>' +
         '<span class="domain">' + escapeHtml(e.d) + '</span>' +
         '<span class="ch">' + escapeHtml(e.c) + '</span>' +
         '<span class="ms">' + (e.ms || 0) + 'ms</span>' +
         '<span class="ok-dot ' + (e.ok ? 'ok' : 'fail') + '"></span>' +
+        check +
         '</div>';
     }
+    /* 内容没变就不重建 DOM：1.5s 轮询不会把用户正在点的勾选框换掉 */
+    if (!force && html === lastLogHtml) return;
+    lastLogHtml = html;
     $('log-list').innerHTML = html;
+  }
+
+  function refreshLogs() {
+    var arr = preview ? MOCK.logs : callJson('getLogs');
+    if (!arr) return;
+    lastLogs = arr;
+    renderLogs();
   }
 
   function initLogs() {
@@ -654,9 +841,92 @@
       refreshLogs();
       toast('日志已清空');
     });
+    /* 勾选框用事件委托：日志列表每 1.5s 可能重建，直接绑元素会失效 */
+    $('log-list').addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (!t || String(t.className).indexOf('log-check') < 0) return;
+      var d = t.getAttribute('data-d');
+      if (t.checked) addWhitelistDomain(d); else removeWhitelistDomain(d);
+    });
+    /* 搜索只过滤已取回的日志，不重新走原生桥（否则每次按键都要跨一次 JNI） */
+    $('log-search').addEventListener('input', function () { renderLogs(); });
+    $('log-search').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
+    });
+    $('btn-log-search-clear').addEventListener('click', function () {
+      $('log-search').value = '';
+      renderLogs();
+    });
     setInterval(function () {
       if (!$('page-log').classList.contains('hidden')) refreshLogs();
     }, 1500);
+  }
+
+  /* ---------------- 域名白名单 ---------------- */
+  var whitelist = [];
+
+  function reloadWhitelist() {
+    whitelist = preview ? (MOCK.whitelist || []) : (callJson('getWhitelist') || []);
+    renderWhitelistChips();
+  }
+
+  function renderWhitelistChips() {
+    var box = $('wl-chips');
+    if (!box) return;
+    box.innerHTML = '';
+    $('wl-empty').classList.toggle('hidden', whitelist.length > 0);
+    whitelist.forEach(function (d) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip custom';
+      b.textContent = d + ' ×';
+      b.title = '点击移出白名单';
+      b.addEventListener('click', function () { removeWhitelistDomain(d); });
+      box.appendChild(b);
+    });
+  }
+
+  /** 与原生侧同一套语义：精确命中，或作为子域名后缀命中 */
+  function inWhitelist(domain) {
+    var d = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
+    if (!d) return false;
+    for (var i = 0; i < whitelist.length; i++) {
+      var e = whitelist[i];
+      if (d === e || d.slice(-(e.length + 1)) === '.' + e) return true;
+    }
+    return false;
+  }
+
+  function addWhitelistDomain(domain) {
+    /* force=true：勾选态由 inWhitelist 重新算，缓存命中时也要重绘（预览下用于还原被点掉的勾） */
+    if (preview) { toast('预览模式不可用'); renderLogs(true); return; }
+    var r = call('addWhitelist', String(domain));
+    if (r !== 'ok') { toast('域名格式不正确'); renderLogs(true); return; }
+    reloadWhitelist();
+    renderLogs(true);
+    toast('已加入白名单：' + domain);
+  }
+
+  function removeWhitelistDomain(domain) {
+    if (preview) { toast('预览模式不可用'); renderLogs(true); return; }
+    call('removeWhitelist', String(domain));
+    reloadWhitelist();
+    renderLogs(true);
+    toast('已移出白名单：' + domain);
+  }
+
+  function initWhitelist() {
+    reloadWhitelist();
+    var commit = function () {
+      var v = $('wl-input').value.trim();
+      if (!v) { toast('请输入域名'); return; }
+      $('wl-input').value = '';
+      addWhitelistDomain(v);
+    };
+    $('btn-wl-add').addEventListener('click', commit);
+    $('wl-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); commit(); }
+    });
   }
 
   /* ---------------- 通道测试 ---------------- */
@@ -787,6 +1057,7 @@
     initPresets();
     initPower();
     initLogs();
+    initWhitelist();
     initTestButtons();
     initAbout();
     initUpdate();

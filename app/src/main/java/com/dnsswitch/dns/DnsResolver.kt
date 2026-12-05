@@ -3,6 +3,7 @@ package com.dnsswitch.dns
 import com.dnsswitch.config.AppConfig
 import com.dnsswitch.config.ConfigManager
 import com.dnsswitch.config.Strategy
+import com.dnsswitch.config.WhitelistManager
 import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -26,22 +27,83 @@ class DnsResolver(
     private val socketProtector: SocketProtector = NO_OP_SOCKET_PROTECTOR,
     private val datagramProtector: DatagramProtector = NO_OP_DATAGRAM_PROTECTOR,
     private val bootstrapper: Bootstrapper? = null,
-    private val ioExecutor: ExecutorService = Executors.newCachedThreadPool()
+    private val ioExecutor: ExecutorService = Executors.newCachedThreadPool(),
+    /** 非网页域名的直通通道（底层物理网络的 DNS） */
+    private val systemDns: SystemDnsChannel? = null
 ) {
 
-    fun resolve(query: ByteArray, domain: String): ByteArray? {
+    /**
+     * @param requireComplete true 时丢弃带 TC 位的响应（只用于 TCP 链路：
+     *   "请改用 TCP" 这个信号在 TCP 上没有意义，传下去会让客户端卡死）
+     */
+    fun resolve(query: ByteArray, domain: String, requireComplete: Boolean = false): ByteArray? {
+        // 判定顺序：白名单命中 → 一定走加密通道；否则看域名形态是否像网页；
+        // 两者都不是（App 的接口 / 推送 / 统计域名）才交给底层网络 DNS，
+        // 目的是不改写 App 原本的解析结果。
+        val proxyIt = WhitelistManager.matches(domain) || WebDomain.isWeb(domain)
+        if (!proxyIt) {
+            val passthrough = systemDns
+            // 熔断中或根本没有底层 DNS 时直接跳过：既不该让每条查询白等，也不该记成一次失败
+            // （以前会在日志里刷出一排 0ms 的红点，看着像 DNS 坏了，其实是主动跳过）
+            if (passthrough != null && !passthrough.isCoolingDown() && passthrough.hasServers()) {
+                val t0 = System.currentTimeMillis()
+                val r = try {
+                    passthrough.query(query)
+                } catch (e: Exception) {
+                    null
+                }
+                val ms = System.currentTimeMillis() - t0
+                if (r != null && r.size >= 12) {
+                    DnsStats.recordPassthrough(domain, ms, true)
+                    return r
+                }
+                DnsStats.recordPassthrough(domain, ms, false)
+                // 底层 DNS 不可用（无网络 / 受限）时继续走自己的通道，至少别让 App 直接解析失败
+            }
+        }
+
         val cfg = ConfigManager.config
         val channels = buildChannels(cfg)
         if (channels.isEmpty()) {
+            // 典型场景：选了「只走 DoT」却没启用 DoT。只报「全部通道失败」会让人以为是网络问题
+            if (emptyChannelLogged.incrementAndGet() <= 3) {
+                DnsStats.system("所选策略『${cfg.strategy.label}』没有可用通道（对应通道未启用或配置无效）")
+            }
             DnsStats.recordServfail(domain, 0)
             return null
         }
-        return if (cfg.strategy == Strategy.PARALLEL_RACE) {
-            race(channels, query, domain)
+        val result = if (cfg.strategy == Strategy.PARALLEL_RACE) {
+            race(channels, query, domain, requireComplete)
         } else {
-            failover(channels, query, domain)
+            failover(channels, query, domain, requireComplete)
         }
+        if (result != null) return result
+
+        // 兜底：加密通道全失败时改用底层网络 DNS。
+        // 宁可这一次没加密，也不要让浏览器整页打不开（配置填错时尤其致命）。
+        if (proxyIt) {
+            val fallback = systemDns ?: return null
+            val t0 = System.currentTimeMillis()
+            val fb = try {
+                // 最后一搏：绕过熔断、只试一台（这里已经没有别的路可走了）
+                fallback.query(query, timeoutMs = 800L, force = true)
+            } catch (e: Exception) {
+                null
+            }
+            if (fb != null && fb.size >= 12 && !(requireComplete && DnsMessage.isTruncated(fb))) {
+                if (fallbackLogged.incrementAndGet() <= 3) {
+                    DnsStats.system("加密通道全部失败，已临时改用系统 DNS（本次查询未加密）")
+                }
+                DnsStats.recordPassthrough(domain, System.currentTimeMillis() - t0, true)
+                return fb
+            }
+        }
+        return null
     }
+
+    private val emptyChannelLogged = java.util.concurrent.atomic.AtomicInteger()
+    private val fallbackLogged = java.util.concurrent.atomic.AtomicInteger()
+    private val servfailLogged = java.util.concurrent.atomic.AtomicInteger()
 
     /** 通道优先级：DoH → DoT → 传统 DNS（对应规格"优先走 DoH，失败回退传统 DNS"） */
     private fun buildChannels(cfg: AppConfig): List<DnsChannel> {
@@ -65,7 +127,14 @@ class DnsResolver(
             ?.let { DotChannel(it, socketProtector, bootstrapper) }
     }
 
-    private fun failover(channels: List<DnsChannel>, query: ByteArray, domain: String): ByteArray? {
+    private fun failover(
+        channels: List<DnsChannel>,
+        query: ByteArray,
+        domain: String,
+        requireComplete: Boolean
+    ): ByteArray? {
+        var truncated: ByteArray? = null
+        val why = ArrayList<String>(channels.size)
         for (ch in channels) {
             val t0 = System.currentTimeMillis()
             val r = try {
@@ -74,17 +143,34 @@ class DnsResolver(
                 null
             }
             val ms = System.currentTimeMillis() - t0
+            if (r != null && r.size >= 12 && DnsMessage.isTruncated(r)) {
+                // 截断的答案不算成功：换下一条通道；实在没有完整的再退回去
+                if (truncated == null) truncated = r
+                DnsStats.recordQuery(ch.type, domain, ms, false)
+                continue
+            }
             if (r != null && r.size >= 12) {
                 DnsStats.recordQuery(ch.type, domain, ms, true)
                 return r
             }
             DnsStats.recordQuery(ch.type, domain, ms, false)
+            why += ch.type.label + "：" + (ch.lastError ?: "无应答")
+        }
+        if (!requireComplete && truncated != null) return truncated
+        // 只报前几条：这条能把"哪条通道因为什么失败"一次说清，避免一句"全部通道失败"没法定位
+        if (servfailLogged.incrementAndGet() <= 8) {
+            DnsStats.system("全部通道失败：$domain（${why.joinToString("；")}）")
         }
         DnsStats.recordServfail(domain, 0)
         return null
     }
 
-    private fun race(channels: List<DnsChannel>, query: ByteArray, domain: String): ByteArray? {
+    private fun race(
+        channels: List<DnsChannel>,
+        query: ByteArray,
+        domain: String,
+        requireComplete: Boolean
+    ): ByteArray? {
         val result = AtomicReference<ByteArray?>(null)
         val latch = CountDownLatch(1)
         val t0 = System.currentTimeMillis()
@@ -97,7 +183,8 @@ class DnsResolver(
                     null
                 }
                 val ms = System.currentTimeMillis() - s
-                val ok = r != null && r.size >= 12
+                val ok = r != null && r.size >= 12 &&
+                    !(requireComplete && DnsMessage.isTruncated(r))
                 DnsStats.recordQuery(ch.type, domain, ms, ok)
                 if (ok && result.compareAndSet(null, r)) latch.countDown()
             }

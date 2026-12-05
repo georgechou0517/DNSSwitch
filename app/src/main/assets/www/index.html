@@ -169,7 +169,7 @@
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M8 7.5 11 15.8M16 7.5 13 15.8"/></svg>
           分流策略
         </h2>
-        <p class="card-desc">多条通道可同时启用、共同生效，不是二选一</p>
+        <p class="card-desc">多条通道可同时启用、共同生效，不是二选一。仅网页域名经这些通道解析，App 接口域名直通系统 DNS。</p>
         <div class="radio-list" id="strategy-list">
           <div class="radio-card" data-strategy="all_traditional">
             <span class="radio"></span>
@@ -194,7 +194,84 @@
         </div>
       </div>
 
-      <!-- 区块 5：运行状态 -->
+      <!-- 区块 5：域名白名单 -->
+      <div class="card">
+        <h2>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          域名白名单
+        </h2>
+        <p class="card-desc">名单内的域名一定走加密通道（含子域名）；其它域名按规则自动判断，也可在「日志」页勾选加入</p>
+        <div class="field-row" style="align-items:flex-end">
+          <div class="field">
+            <div class="import-title">手动添加</div>
+            <input id="wl-input" type="text" placeholder="bilibili.com（含子域名）" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="button" class="text-btn" id="btn-wl-add" style="height:44px;padding:0 14px">添加</button>
+        </div>
+        <div class="chips" id="wl-chips"></div>
+        <div id="wl-empty" class="empty" style="padding:20px 0">白名单为空</div>
+      </div>
+
+      <!-- 区块 6：接管模式（热点 / 共享） -->
+      <div class="card">
+        <h2>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a11 11 0 0 1 14 0"/><path d="M8.5 16.1a6 6 0 0 1 7 0"/><path d="M12 19.5h.01"/></svg>
+          接管模式（热点 / 共享）
+        </h2>
+        <p class="card-desc">让下游设备（热点、USB 网卡、以太网共享）的 DNS 也进本应用，并按域名区分网页与 App</p>
+        <div class="row">
+          <div class="label">开启接管模式<span class="sub">默认关闭；切换后需重启服务才生效</span></div>
+          <label class="switch"><input type="checkbox" id="hotspot-enabled"><span class="track"></span><span class="thumb"></span></label>
+        </div>
+        <div id="hotspot-body" class="hidden" style="margin-top:10px">
+          <div class="import-code">开启后申请默认路由，本机与下游设备的全部流量都会进入隧道。<b>被抓进来的包必须由本应用转发出去</b>——所以这个模式下没有任何流量能"完全绕开"本应用；域名判定决定的是：<br>· 网页域名（白名单 / <code>www.</code> 等）→ 加密 DNS + 本应用链路<br>· App 域名与未识别地址 → 系统 DNS + 原样直连，不改写解析结果<br>若只是想让本机走加密 DNS、不愿任何流量被接管，请保持关闭。</div>
+          <div id="hotspot-stats" class="run-meta" style="margin-top:8px"></div>
+        </div>
+      </div>
+
+      <!-- 区块 7：防休眠防烧屏 -->
+      <div class="card">
+        <h2>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.6a11 11 0 0 1 14 0"/><path d="M8.5 16.1a6 6 0 0 1 7 0"/><path d="M12 19.5h.01"/></svg>
+          防休眠防烧屏
+        </h2>
+        <p class="card-desc">长时间挂机时保持屏幕常亮，且不在屏上留静态画面</p>
+        <div class="row">
+          <div class="label">防休眠防烧屏模式<span class="sub">启动服务后进入全屏黑屏并保持常亮</span></div>
+          <label class="switch"><input type="checkbox" id="burnin-enabled"><span class="track"></span><span class="thumb"></span></label>
+        </div>
+        <div id="burnin-body" class="hidden">
+          <div class="row">
+            <div class="label">OLED 模式<span class="sub">真纯黑、亮度压到最低，最大程度保护 OLED 屏</span></div>
+            <label class="switch"><input type="checkbox" id="burnin-oled"><span class="track"></span><span class="thumb"></span></label>
+          </div>
+          <div class="row">
+            <div class="label">时钟模式<span class="sub">黑底 + 白色像素电子钟（与 OLED 模式互斥）</span></div>
+            <label class="switch"><input type="checkbox" id="burnin-clock"><span class="track"></span><span class="thumb"></span></label>
+          </div>
+          <div class="warn">OLED 屏幕不建议开启时钟模式：常亮像素长期固定在同一位置，可能造成烧屏。</div>
+          <div id="burnin-clock-opts" class="hidden">
+            <div class="row">
+              <div class="label">显示精度</div>
+              <div class="seg small" id="burnin-sec">
+                <button type="button" data-sec="1" class="active">时:分:秒</button>
+                <button type="button" data-sec="0">时:分</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="label">时间制式</div>
+              <div class="seg small" id="burnin-h24">
+                <button type="button" data-h24="1" class="active">24 小时</button>
+                <button type="button" data-h24="0">12 小时</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn-secondary" id="btn-burnin-now">立即进入黑屏 / 时钟</button>
+          <div class="import-code" style="margin-top:10px">进入黑屏后单击屏幕会显示退出提示，按返回键退出。切换设置后需重启服务才生效。</div>
+        </div>
+      </div>
+
+      <!-- 区块 8：运行状态 -->
       <div class="card">
         <h2>
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
@@ -244,6 +321,12 @@
           <span class="count" id="log-count">最近 0 条查询</span>
           <button type="button" class="text-btn" id="btn-clear-log">清空</button>
         </div>
+        <div class="log-search">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+          <input id="log-search" type="text" placeholder="搜索域名 / 通道，空格分隔多个词" autocomplete="off" spellcheck="false" enterkeyhint="search">
+          <button type="button" class="log-search-clear hidden" id="btn-log-search-clear" aria-label="清除搜索">&times;</button>
+        </div>
+        <div class="log-hint">勾选右侧方框 = 把该域名加入白名单（走加密通道）</div>
         <div id="log-list"></div>
         <div id="log-empty" class="empty">暂无查询记录<br>启动服务后，DNS 查询记录会显示在这里</div>
       </div>

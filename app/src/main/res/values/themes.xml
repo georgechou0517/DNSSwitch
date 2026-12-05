@@ -8,4 +8,13 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+    <!--
+      防休眠防烧屏：纯黑全屏。窗口底色必须是黑色，否则进入时会闪一下白底。
+      故意不提供 values-night 变体——它在深浅色下都该是全黑。
+    -->
+    <style name="Theme.DNSSwitch.BurnIn" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

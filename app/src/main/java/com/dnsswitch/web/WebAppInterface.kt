@@ -9,6 +9,7 @@ import com.dnsswitch.MainActivity
 import com.dnsswitch.config.ConfigManager
 import com.dnsswitch.config.DnsPreset
 import com.dnsswitch.config.PresetManager
+import com.dnsswitch.config.WhitelistManager
 import com.dnsswitch.dns.ChannelType
 import com.dnsswitch.dns.DnsStats
 import com.dnsswitch.update.UpdateManager
@@ -123,6 +124,28 @@ class WebAppInterface(private val activity: MainActivity) {
     /** 全部自定义预设（JSON 数组） */
     @JavascriptInterface
     fun getPresets(): String = PresetManager.toJsonArray().toString()
+
+    /** 立即进入防休眠防烧屏黑屏（服务没运行也可以，便于预览纯黑 / 时钟效果） */
+    @JavascriptInterface
+    fun openBurnIn() {
+        activity.runOnUiThread { activity.openBurnIn() }
+    }
+
+    /* ---------------- 域名白名单 ---------------- */
+
+    /** 全部白名单条目（JSON 字符串数组，按添加顺序） */
+    @JavascriptInterface
+    fun getWhitelist(): String = WhitelistManager.toJsonArray().toString()
+
+    /** 添加一条；返回 ok / invalid（域名格式不合法） */
+    @JavascriptInterface
+    fun addWhitelist(domain: String): String =
+        if (WhitelistManager.add(domain)) "ok" else "invalid"
+
+    /** 移除一条；返回 ok / not_found */
+    @JavascriptInterface
+    fun removeWhitelist(domain: String): String =
+        if (WhitelistManager.remove(domain)) "ok" else "not_found"
 
     /**
      * 导入 txt 文本。每行格式：`<地址> <名字> <分类>`，分类为行末 dns/doh/dot（不区分大小写）。

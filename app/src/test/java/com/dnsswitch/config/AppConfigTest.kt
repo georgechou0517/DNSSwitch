@@ -203,4 +203,51 @@ class AppConfigTest {
         assertEquals("", c!!.traditional.serverV6)
         assertEquals("", c.dot.serverV6)
     }
+
+    @Test
+    fun hotspot_defaultsOff_whenMissingInOldConfig() {
+        val json = AppConfig.DEFAULT.toJson()
+        json.remove("hotspot")
+        val c = AppConfig.parse(json)
+        require(c != null)
+        // 旧配置没有接管模式这一项 → 必须视为关闭，否则升级后会突然接管全部流量
+        assertFalse(c!!.hotspot)
+    }
+
+    @Test
+    fun validationProblem_namesTheBrokenField() {
+        // 传统 DNS 地址填成域名：parse 会返回 null，这里必须说清是哪个字段
+        val json = AppConfig.DEFAULT.toJson()
+        json.getJSONObject("traditional").put("server", "dns.alidns.com")
+        assertNull(AppConfig.parse(json))
+        val why = AppConfig.validationProblem(json)
+        assertTrue("应指出传统 DNS 地址问题，实际：$why", why != null && why.contains("传统 DNS"))
+
+        // DoT 服务器带了端口
+        val j2 = AppConfig.DEFAULT.toJson()
+        j2.getJSONObject("dot").put("enabled", true).put("server", "dns.alidns.com:853")
+        assertNull(AppConfig.parse(j2))
+        val why2 = AppConfig.validationProblem(j2)
+        assertTrue("应指出 DoT 服务器问题，实际：$why2", why2 != null && why2.contains("DoT"))
+    }
+
+    @Test
+    fun validationProblem_isNullForValidConfig() {
+        assertNull(AppConfig.validationProblem(AppConfig.DEFAULT.toJson()))
+        // 关闭的通道即使字段为空也不该拦保存
+        val j = AppConfig.DEFAULT.toJson()
+        j.getJSONObject("traditional").put("enabled", false).put("server", "").put("serverV6", "")
+        j.getJSONObject("dot").put("enabled", false).put("server", "")
+        assertNull(AppConfig.validationProblem(j))
+        assertTrue(AppConfig.parse(j) != null)
+    }
+
+    @Test
+    fun hotspot_roundTrip() {
+        val json = AppConfig.DEFAULT.toJson().put("hotspot", true)
+        val c = AppConfig.parse(json)
+        require(c != null)
+        assertTrue(c!!.hotspot)
+        assertTrue(c.toJson().getBoolean("hotspot"))
+    }
 }

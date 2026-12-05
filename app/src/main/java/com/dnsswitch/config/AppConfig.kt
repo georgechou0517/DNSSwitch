@@ -115,32 +115,149 @@ data class DotConfig(
     }
 }
 
+/** 防休眠防烧屏模式下屏幕显示什么（OLED 与时钟互斥，用枚举表达，结构上就不可能同时开） */
+enum class BurnInMode(val id: String) {
+    /** 纯黑全屏，不显示任何内容 */
+    NONE("none"),
+
+    /** 真纯黑：无任何非黑绘制，亮度压到最低，最大化保护 OLED 屏 */
+    OLED("oled"),
+
+    /** 黑底 + 白色像素电子钟（会固定点亮像素，OLED 屏有烧屏风险） */
+    CLOCK("clock");
+
+    companion object {
+        fun fromId(id: String?): BurnInMode =
+            entries.firstOrNull { it.id == id } ?: NONE
+    }
+}
+
+/**
+ * 防休眠防烧屏模式：启动 DNS 服务后自动进入全屏黑屏，保持屏幕常亮。
+ *
+ * - [enabled]：总开关，默认关闭
+ * - [mode]：屏幕内容（纯黑 / 真纯黑 / 像素时钟）
+ * - [clockSeconds]：时钟是否显示秒（true = hh:mm:ss，false = hh:mm）
+ * - [clock24h]：24 小时制或 12 小时制
+ */
+data class BurnInConfig(
+    val enabled: Boolean = false,
+    val mode: BurnInMode = BurnInMode.NONE,
+    val clockSeconds: Boolean = true,
+    val clock24h: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("enabled", enabled)
+        .put("mode", mode.id)
+        .put("seconds", clockSeconds)
+        .put("h24", clock24h)
+
+    companion object {
+        val DEFAULT = BurnInConfig()
+
+        /** 全部字段可缺省：老版本配置没有这一段时静默降级为「关闭」 */
+        fun parse(o: JSONObject?): BurnInConfig {
+            if (o == null) return DEFAULT
+            return BurnInConfig(
+                enabled = o.optBoolean("enabled", false),
+                mode = BurnInMode.fromId(o.optString("mode")),
+                clockSeconds = o.optBoolean("seconds", true),
+                clock24h = o.optBoolean("h24", true)
+            )
+        }
+    }
+}
+
+/**
+ * @param burnIn 防休眠防烧屏模式：启动服务后进入全屏黑屏并保持屏幕常亮。
+ */
+/**
+ * @param hotspot 接管模式（默认关）：开启后 VPN 追加默认路由 `0.0.0.0/0`，
+ *   本机与下游设备（热点 / USB 网卡 / 以太网共享）的流量都进 TUN。
+ *   **抓进来的包必须由本应用送出去**——TUN 只能全抓或全不抓，没有「只抓 53」的中间态。
+ *   因此该模式下所有流量都会经过内置转发器；域名判定决定的是它用哪条 DNS、
+ *   计入哪一类（网页 / App），而不是「包是否经过本应用」。
+ *   关闭时行为与只接管 DNS 时完全一致（只路由 10.111.222.0/24）。
+ */
 data class AppConfig(
     val traditional: TraditionalConfig,
     val doh: DohConfig,
     val dot: DotConfig,
-    val strategy: Strategy
+    val strategy: Strategy,
+    val burnIn: BurnInConfig = BurnInConfig.DEFAULT,
+    val hotspot: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("traditional", traditional.toJson())
         .put("doh", doh.toJson())
         .put("dot", dot.toJson())
         .put("strategy", strategy.id)
+        .put("burnIn", burnIn.toJson())
+        .put("hotspot", hotspot)
 
     companion object {
         val DEFAULT = AppConfig(
             TraditionalConfig.DEFAULT,
             DohConfig.DEFAULT,
             DotConfig.DEFAULT,
-            Strategy.SMART_FAILOVER
+            Strategy.SMART_FAILOVER,
+            burnIn = BurnInConfig.DEFAULT,
+            hotspot = false
         )
+
+        /**
+         * 逐项找出第一个不合法的字段，返回人话。
+         * 与 [parse] 的规则保持一致：parse 返回 null 时用它告诉用户"到底哪里不对"。
+         */
+        fun validationProblem(o: JSONObject): String? {
+            val t = o.optJSONObject("traditional") ?: JSONObject()
+            val tEnabled = t.optBoolean("enabled", true)
+            val tServer = t.optString("server").trim()
+            val tV6 = t.optString("serverV6").trim()
+            if (tEnabled) {
+                if (tServer.isEmpty() && tV6.isEmpty()) return "传统 DNS 已启用，但地址为空"
+                if (tServer.isNotEmpty() && !Validators.isIpv4(tServer)) {
+                    return "传统 DNS 地址只能是 IPv4：\"$tServer\" 看起来是域名或带了端口"
+                }
+                if (tV6.isNotEmpty() && !Validators.isIpv6(tV6)) return "传统 DNS 的 IPv6 地址不合法：\"$tV6\""
+            }
+            val tPort = t.optInt("port", 53)
+            if (!Validators.isPort(tPort)) return "传统 DNS 端口不合法：$tPort"
+
+            val h = o.optJSONObject("doh") ?: JSONObject()
+            if (h.optBoolean("enabled", true)) {
+                val url = h.optString("url").trim()
+                if (url.isEmpty()) return "DoH 已启用，但 URL 为空"
+                if (!Validators.isHttpUrl(url)) return "DoH 的 URL 不合法：\"$url\""
+            }
+
+            val s = o.optJSONObject("dot") ?: JSONObject()
+            if (s.optBoolean("enabled", false)) {
+                val server = s.optString("server").trim()
+                if (server.isEmpty()) return "DoT 已启用，但服务器地址为空"
+                if (!Validators.isHostOrIp(server)) {
+                    return "DoT 服务器只填主机名或 IP：\"$server\" 不要带端口/协议前缀"
+                }
+                val v6 = s.optString("serverV6").trim()
+                if (v6.isNotEmpty() && !Validators.isIpv6(v6)) return "DoT 的 IPv6 地址不合法：\"$v6\""
+            }
+            val sPort = s.optInt("port", 853)
+            if (!Validators.isPort(sPort)) return "DoT 端口不合法：$sPort"
+            return null
+        }
 
         fun parse(o: JSONObject): AppConfig? {
             val traditional = TraditionalConfig.parse(o.optJSONObject("traditional") ?: JSONObject())
                 ?: return null
             val doh = DohConfig.parse(o.optJSONObject("doh") ?: JSONObject()) ?: return null
             val dot = DotConfig.parse(o.optJSONObject("dot") ?: JSONObject()) ?: return null
-            return AppConfig(traditional, doh, dot, Strategy.fromId(o.optString("strategy")))
+            return AppConfig(
+                traditional, doh, dot,
+                Strategy.fromId(o.optString("strategy")),
+                // 旧版本配置里没有这两项，缺省视为关闭
+                burnIn = BurnInConfig.parse(o.optJSONObject("burnIn")),
+                hotspot = o.optBoolean("hotspot", false)
+            )
         }
     }
 }

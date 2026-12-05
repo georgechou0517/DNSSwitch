@@ -3,6 +3,8 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 读取当前物理网络的 DNS 服务器（非网页域名的直通查询要用） -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Android 14+ 前台服务类型 specialUse 所需 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -30,6 +32,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 防休眠防烧屏：横屏全屏黑屏，由「启动 DNS 服务」在开关开启时拉起 -->
+        <activity
+            android:name=".burnin.BurnInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:theme="@style/Theme.DNSSwitch.BurnIn"
+            tools:ignore="LockedOrientationActivity" />
 
         <!--
           VpnService：系统通过 BIND_VPN_SERVICE 绑定。

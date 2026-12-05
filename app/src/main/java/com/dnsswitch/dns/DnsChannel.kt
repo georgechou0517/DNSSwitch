@@ -30,6 +30,9 @@ interface DnsChannel {
     val type: ChannelType
     val defaultTimeoutMs: Long
 
+    /** 最近一次失败的具体原因（异常类名 / 超时 / HTTP 状态码），供日志展示 */
+    val lastError: String? get() = null
+
     /** 执行一次 DNS 查询，返回原始 DNS 响应报文；失败返回 null */
     fun query(query: ByteArray, timeoutMs: Long = defaultTimeoutMs): ByteArray?
 }
